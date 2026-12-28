@@ -306,6 +306,44 @@ fn colours_keep_alpha_and_fonts_lay_out_again() {
 }
 
 #[test]
+fn colours_with_alpha_match_and_replace_precisely() {
+    let mut b = Build::new();
+    let clear_fill = b.rect(Paint::Solid(Rgba::hex(RED).with_alpha(0.0)), None);
+    let clear_stroke = b.rect(Paint::Solid(Rgba::hex(0x0000ff)), Some(Rgba::hex(RED).with_alpha(0.0)));
+    let half_fill = b.rect(Paint::Solid(Rgba::hex(RED).with_alpha(0.5)), None);
+    let solid_fill = b.rect(Paint::Solid(Rgba::hex(RED)), None);
+    let clear_text = b.text("ghost", Rgba::hex(RED).with_alpha(0.0));
+    let l = b.layer("L", vec![(0, 1, "", vec![clear_fill, clear_stroke, half_fill, solid_fill, clear_text])]);
+    b.scene("S", vec![l]);
+    let mut s = Session::new(b.doc);
+
+    // 6-digit #rrggbb ignores alpha and matches all five occurrences.
+    assert_eq!(hits(&mut s, json!({"kind": "color", "color": "#ff0000"})).len(), 5);
+
+    // 8-digit #rrggbb00 matches only alpha 0 (fill, stroke, text).
+    let zero = hits(&mut s, json!({"kind": "color", "color": "#ff000000"}));
+    assert_eq!(fields(&zero), ["fill", "stroke", "text_color"], "{zero:?}");
+    assert!(zero.iter().all(|h| h["found"].as_str() == Some("#ff000000")));
+
+    // 8-digit #rrggbbff matches only opaque red.
+    let opaque = hits(&mut s, json!({"kind": "color", "color": "#ff0000ff"}));
+    assert_eq!(opaque.len(), 1);
+    assert_eq!(opaque[0]["found"].as_str(), Some("#ff0000ff"));
+
+    // Replacing #ff000000 with 6-digit #00ff00 changes only alpha-0 items and keeps alpha 0.
+    run(&mut s, "find.replace", json!({"kind": "color", "color": "#ff000000", "with": "#00ff00"}));
+    assert!(hits(&mut s, json!({"kind": "color", "color": "#ff000000"})).is_empty());
+    assert_eq!(fields(&hits(&mut s, json!({"kind": "color", "color": "#00ff0000"}))), ["fill", "stroke", "text_color"]);
+    assert_eq!(hits(&mut s, json!({"kind": "color", "color": "#ff0000ff"})).len(), 1);
+    assert_eq!(hits(&mut s, json!({"kind": "color", "color": "#ff000080"})).len(), 1);
+
+    // Replacing with 8-digit #0000ffff updates alpha too.
+    run(&mut s, "find.replace", json!({"kind": "color", "color": "#00ff0000", "with": "#0000ffff"}));
+    assert!(hits(&mut s, json!({"kind": "color", "color": "#00ff0000"})).is_empty());
+    assert_eq!(fields(&hits(&mut s, json!({"kind": "color", "color": "#0000ffff"}))), ["fill", "fill", "stroke", "text_color"]);
+}
+
+#[test]
 fn a_symbol_that_would_contain_itself_is_skipped() {
     let (mut s, outer, inner, unused) = movie();
     // Inner's instance is inside Outer: swapping it for Outer would nest Outer in itself.

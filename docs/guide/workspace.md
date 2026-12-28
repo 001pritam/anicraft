@@ -333,7 +333,7 @@ searches as you type. You can search for:
 
 * **text**: in text fields, frame labels, layer names, instance names and frame scripts, with
   match case, whole word and regular expressions;
-* **fonts**, **colours** (in fills, gradient stops, strokes and text);
+* **fonts**, **colours** (in fills, gradient stops, strokes and text; tick **Match alpha** to match opacity too);
 * **symbols**, **sounds** and **bitmaps**.
 
 Choose whether to search this scene and the symbols in it, or the whole document. Click a

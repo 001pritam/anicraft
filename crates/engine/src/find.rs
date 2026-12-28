@@ -28,7 +28,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Find and Replace",
             "Edit",
             Some("Ctrl+F"),
-            "{kind: text | font | color | symbol | sound | bitmap, text? (kind text: what to find), match_case?, whole_word?, regex? (a pattern; linear-time engine, size-limited), font? (family), color? (#rrggbb; alpha is ignored), symbol? | sound? | bitmap?: library id, in?: [text, labels, layers, instances, scripts] (kind text) | [fills, strokes, text] (kind color) (default: all), scope?: scene (the current scene and the symbols it uses; default) | document, offset?, limit? (default 500, at most 10000)} → {hits: [{kind, field, scene | symbol, layer, layer_name, frame (keyframe start; null on a layer name), element?, start, end (characters, text only), found, context}], total, truncated}",
+            "{kind: text | font | color | symbol | sound | bitmap, text? (kind text: what to find), match_case?, whole_word?, regex? (a pattern; linear-time engine, size-limited), font? (family), color? (#rrggbb ignores alpha; #rrggbbaa matches alpha too), symbol? | sound? | bitmap?: library id, in?: [text, labels, layers, instances, scripts] (kind text) | [fills, strokes, text] (kind color) (default: all), scope?: scene (the current scene and the symbols it uses; default) | document, offset?, limit? (default 500, at most 10000)} → {hits: [{kind, field, scene | symbol, layer, layer_name, frame (keyframe start; null on a layer name), element?, start, end (characters, text only), found, context}], total, truncated}",
             false,
             search_cmd as crate::RunFn,
         ),
@@ -37,7 +37,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Replace",
             "",
             None,
-            "{the find.search query, with: text (kind text; $1 and ${name} insert groups when regex) | family (font) | #rrggbb (color; each place keeps its alpha) | library id (symbol, sound, bitmap), at?: one hit as find.search returned it (Replace); without `at`, every hit (Replace All, one undo step; asks first above 100 places)} → {replaced, skipped, notes}",
+            "{the find.search query, with: text (kind text; $1 and ${name} insert groups when regex) | family (font) | #rrggbb (color; each place keeps its alpha) or #rrggbbaa (color; sets alpha too) | library id (symbol, sound, bitmap), at?: one hit as find.search returned it (Replace); without `at`, every hit (Replace All, one undo step; asks first above 100 places)} → {replaced, skipped, notes}",
             true,
             replace_cmd,
         ),
@@ -191,7 +191,7 @@ pub enum Needle {
     Text { re: Regex, expand: bool },
     /// A family name, lower-cased and trimmed.
     Font(String),
-    Color([u8; 3]),
+    Color { rgb: [u8; 3], alpha: Option<u8> },
     Symbol(SymbolId),
     Sound(SoundId),
     Bitmap(BitmapId),
@@ -237,10 +237,26 @@ pub fn text_needle(text: &str, o: TextOptions) -> Result<Needle> {
     Ok(Needle::Text { re, expand: o.regex })
 }
 
-fn rgb8(c: Rgba) -> [u8; 3] {
+fn rgba8(c: Rgba) -> [u8; 4] {
     let c = c.sanitized();
     let b = |v: f32| (v * 255.0).round() as u8;
-    [b(c.r), b(c.g), b(c.b)]
+    [b(c.r), b(c.g), b(c.b), b(c.a)]
+}
+
+fn has_explicit_alpha(s: &str) -> bool {
+    let h = s.trim();
+    h.strip_prefix('#').unwrap_or(h).len() == 8
+}
+
+fn parse_color_param(p: &Value, key: &str, msg: &str) -> Result<(Rgba, bool)> {
+    let color = opt_color(p, key)?.ok_or_else(|| EngineError::Param(msg.into()))?;
+    let has_alpha = opt_str(p, key)?.is_some_and(has_explicit_alpha);
+    Ok((color, has_alpha))
+}
+
+fn color_matches(c: Rgba, rgb: [u8; 3], alpha: Option<u8>) -> bool {
+    let got = rgba8(c);
+    [got[0], got[1], got[2]] == rgb && alpha.is_none_or(|a| got[3] == a)
 }
 
 fn font_key(f: &str) -> String {
@@ -268,7 +284,11 @@ impl Query {
                 }
                 Needle::Font(f)
             }
-            Kind::Color => Needle::Color(rgb8(opt_color(p, "color")?.ok_or_else(|| EngineError::Param("param 'color' is required: #rrggbb".into()))?)),
+            Kind::Color => {
+                let (c, has_alpha) = parse_color_param(p, "color", "param 'color' is required: #rrggbb or #rrggbbaa")?;
+                let [r, g, b, a] = rgba8(c);
+                Needle::Color { rgb: [r, g, b], alpha: has_alpha.then_some(a) }
+            }
             Kind::Symbol => {
                 let id = SymbolId(opt_id(p, "symbol")?);
                 s.doc.symbol(id).ok_or_else(|| EngineError::State(format!("no symbol with id {}", id.0)))?;
@@ -318,7 +338,7 @@ impl Query {
         match self.needle {
             Needle::Text { .. } => Kind::Text,
             Needle::Font(_) => Kind::Font,
-            Needle::Color(_) => Kind::Color,
+            Needle::Color { .. } => Kind::Color,
             Needle::Symbol(_) => Kind::Symbol,
             Needle::Sound(_) => Kind::Sound,
             Needle::Bitmap(_) => Kind::Bitmap,
@@ -571,15 +591,15 @@ impl Found<'_> {
                             }
                         }
                         (Needle::Font(f), ElementKind::Text(t)) if font_key(&t.font) == *f => self.push(Hit { field: Field::Font, found: t.font.clone(), ..hit_at(place) }),
-                        (Needle::Color(c), ElementKind::Shape(sh)) => {
-                            if w.fills && sh.fill.as_ref().is_some_and(|p| paint_has(p, *c)) {
-                                self.push(Hit { field: Field::Fill, found: hex(*c), ..hit_at(place) });
+                        (Needle::Color { rgb, alpha }, ElementKind::Shape(sh)) => {
+                            if w.fills && sh.fill.as_ref().is_some_and(|p| paint_has(p, *rgb, *alpha)) {
+                                self.push(Hit { field: Field::Fill, found: hex_color(*rgb, *alpha), ..hit_at(place) });
                             }
-                            if w.strokes && sh.stroke.as_ref().is_some_and(|s| rgb8(s.color) == *c) {
-                                self.push(Hit { field: Field::Stroke, found: hex(*c), ..hit_at(place) });
+                            if w.strokes && sh.stroke.as_ref().is_some_and(|s| color_matches(s.color, *rgb, *alpha)) {
+                                self.push(Hit { field: Field::Stroke, found: hex_color(*rgb, *alpha), ..hit_at(place) });
                             }
                         }
-                        (Needle::Color(c), ElementKind::Text(t)) if w.text_color && rgb8(t.color) == *c => self.push(Hit { field: Field::TextColor, found: hex(*c), ..hit_at(place) }),
+                        (Needle::Color { rgb, alpha }, ElementKind::Text(t)) if w.text_color && color_matches(t.color, *rgb, *alpha) => self.push(Hit { field: Field::TextColor, found: hex_color(*rgb, *alpha), ..hit_at(place) }),
                         (Needle::Symbol(id), ElementKind::Symbol { symbol, .. }) if symbol == id => {
                             let found = self.doc.symbol(*id).map(|x| x.name.clone()).unwrap_or_default();
                             self.push(Hit { field: Field::Instance, found, ..hit_at(place) });
@@ -600,14 +620,17 @@ fn hit_at(place: (Where, LayerId, Option<u32>, Option<ElementId>)) -> Hit {
     Hit { at: place.0, layer: place.1, frame: place.2, element: place.3, field: Field::Text, start: 0, end: 0, found: String::new(), context: String::new() }
 }
 
-fn hex(c: [u8; 3]) -> String {
-    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+fn hex_color(rgb: [u8; 3], alpha: Option<u8>) -> String {
+    match alpha {
+        Some(a) => format!("#{:02x}{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2], a),
+        None => format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]),
+    }
 }
 
-fn paint_has(p: &Paint, c: [u8; 3]) -> bool {
+fn paint_has(p: &Paint, rgb: [u8; 3], alpha: Option<u8>) -> bool {
     match p {
-        Paint::Solid(x) => rgb8(*x) == c,
-        Paint::Linear { stops, .. } | Paint::Radial { stops, .. } => stops.iter().any(|s| rgb8(s.color) == c),
+        Paint::Solid(x) => color_matches(*x, rgb, alpha),
+        Paint::Linear { stops, .. } | Paint::Radial { stops, .. } => stops.iter().any(|s| color_matches(s.color, rgb, alpha)),
         Paint::Bitmap { .. } => false,
     }
 }
@@ -644,7 +667,7 @@ fn search_cmd(s: &mut Session, p: &Value) -> Result<Value> {
 pub enum With {
     Text(String),
     Font(String),
-    Color(Rgba),
+    Color { color: Rgba, set_alpha: bool },
     Symbol(SymbolId),
     Sound(SoundId),
     Bitmap(BitmapId),
@@ -666,7 +689,10 @@ impl With {
                 let f = v.as_str().map(str::trim).filter(|f| !f.is_empty() && f.chars().count() <= 256).ok_or_else(|| EngineError::Param("'with' must be a font family".into()))?;
                 With::Font(f.to_string())
             }
-            Kind::Color => With::Color(opt_color(p, "with")?.ok_or_else(|| EngineError::Param("'with' must be a colour: #rrggbb".into()))?),
+            Kind::Color => {
+                let (color, set_alpha) = parse_color_param(p, "with", "'with' must be a colour: #rrggbb or #rrggbbaa")?;
+                With::Color { color, set_alpha }
+            }
             Kind::Symbol => {
                 let to = SymbolId(id()?);
                 s.doc.symbol(to).ok_or_else(|| EngineError::State(format!("no symbol with id {}", to.0)))?;
@@ -906,24 +932,27 @@ fn apply_element(e: &mut anicraft_doc::Element, f: Field, q: &Query, with: &With
             e.transform = e.transform.mul(&anicraft_geom::Affine::translate(shift.x, shift.y));
             t.replaced += 1;
         }
-        (Field::TextColor, ElementKind::Text(tb), With::Color(c)) => {
-            // Every run and colour piece takes the colour, keeping its own opacity (ADR 0085).
+        (Field::TextColor, ElementKind::Text(tb), With::Color { color, set_alpha }) => {
+            // Every run and colour piece takes the colour, keeping its own opacity unless the
+            // replacement specifies alpha (ADR 0085).
             let tb = Arc::make_mut(tb);
             let n = tb.char_count();
-            let runs = anicraft_doc::rich_text::restyle_runs(&tb.styled_runs(), 0, n, |st| st.color = Rgba { a: st.color.a, ..*c });
+            let runs = anicraft_doc::rich_text::restyle_runs(&tb.styled_runs(), 0, n, |st| {
+                st.color = if *set_alpha { *color } else { Rgba { a: st.color.a, ..*color } };
+            });
             let paras = tb.paragraph_styles();
             tb.set_styles(runs, paras);
             for f in &mut tb.fills {
-                f.color = Rgba { a: f.color.a, ..*c };
+                f.color = if *set_alpha { *color } else { Rgba { a: f.color.a, ..*color } };
             }
             tb.fill_cache = Default::default();
             t.replaced += 1;
         }
-        (Field::Fill | Field::Stroke, ElementKind::Shape(sh), With::Color(c)) => {
-            let Needle::Color(from) = q.needle else { return Ok(()) };
+        (Field::Fill | Field::Stroke, ElementKind::Shape(sh), With::Color { color, set_alpha }) => {
+            let Needle::Color { rgb, alpha } = q.needle else { return Ok(()) };
             let recolour = |x: &mut Rgba| {
-                if rgb8(*x) == from {
-                    *x = Rgba { a: x.a, ..*c };
+                if color_matches(*x, rgb, alpha) {
+                    *x = if *set_alpha { *color } else { Rgba { a: x.a, ..*color } };
                 }
             };
             if f == Field::Fill {

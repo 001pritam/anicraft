@@ -29,8 +29,10 @@ pub struct FindState {
     pub with: String,
     pub opts: TextOptions,
     pub within: find::Within,
-    pub color: [u8; 3],
-    pub with_color: [u8; 3],
+    pub color: [u8; 4],
+    pub with_color: [u8; 4],
+    /// Match opacity (alpha) as well as RGB when searching by colour (#969).
+    pub match_alpha: bool,
     pub font: String,
     pub with_font: String,
     /// A Library id (symbol, sound or bitmap) to find, and to replace with.
@@ -53,8 +55,9 @@ impl Default for FindState {
             with: String::new(),
             opts: TextOptions::default(),
             within: find::Within::default(),
-            color: [0, 0, 0],
-            with_color: [255, 255, 255],
+            color: [0, 0, 0, 255],
+            with_color: [255, 255, 255, 255],
+            match_alpha: false,
             font: String::new(),
             with_font: String::new(),
             item: None,
@@ -77,7 +80,6 @@ struct Results {
 impl FindState {
     /// The query as `find.search` params (`with` added for `find.replace`).
     pub fn params(&self) -> Value {
-        let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
         let mut p = json!({"kind": self.kind.key(), "scope": if self.document { "document" } else { "scene" }});
         let w = self.within;
         match self.kind {
@@ -91,10 +93,11 @@ impl FindState {
                 p["with"] = json!(self.with);
             }
             Kind::Color => {
-                p["color"] = json!(hex(self.color));
+                let c = self.color;
+                p["color"] = json!(if self.match_alpha { format!("#{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3]) } else { crate::colour::to_hex(c, false) });
                 let places: Vec<&str> = [(w.fills, "fills"), (w.strokes, "strokes"), (w.text_color, "text")].into_iter().filter(|(on, _)| *on).map(|(_, k)| k).collect();
                 p["in"] = json!(places);
-                p["with"] = json!(hex(self.with_color));
+                p["with"] = json!(crate::colour::to_hex(self.with_color, true));
             }
             Kind::Font => {
                 p["font"] = json!(self.font);
@@ -294,12 +297,18 @@ fn query_rows(app: &mut App, ui: &mut egui::Ui) -> bool {
         }
         Kind::Color => {
             row(ui, tr!("Find"), &mut |ui| {
-                crate::colour::button(ui, &mut app.find.color).named(tr!("Colour to find"));
-                ui.label(text(Type::Data, format!("#{:02x}{:02x}{:02x}", app.find.color[0], app.find.color[1], app.find.color[2])));
+                let prev_a = app.find.color[3];
+                crate::colour::button_alpha(ui, &mut app.find.color).named(tr!("Colour to find"));
+                if app.find.color[3] != prev_a && app.find.color[3] != 255 {
+                    app.find.match_alpha = true;
+                }
+                let c = app.find.color;
+                let shown = if app.find.match_alpha { format!("#{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3]) } else { crate::colour::to_hex(c, false) };
+                ui.label(text(Type::Data, shown));
             });
             row(ui, tr!("Replace with"), &mut |ui| {
-                crate::colour::button(ui, &mut app.find.with_color).named(tr!("Colour to replace with"));
-                ui.label(text(Type::Data, format!("#{:02x}{:02x}{:02x}", app.find.with_color[0], app.find.with_color[1], app.find.with_color[2])));
+                crate::colour::button_alpha(ui, &mut app.find.with_color).named(tr!("Colour to replace with"));
+                ui.label(text(Type::Data, crate::colour::to_hex(app.find.with_color, true)));
             });
         }
         Kind::Symbol | Kind::Sound | Kind::Bitmap => {
@@ -416,6 +425,7 @@ fn panel(app: &mut App, ui: &mut egui::Ui) {
                 ui.checkbox(&mut w.fills, tr!("Fills"));
                 ui.checkbox(&mut w.strokes, tr!("Strokes"));
                 ui.checkbox(&mut w.text_color, tr!("Text"));
+                ui.checkbox(&mut app.find.match_alpha, tr!("Match alpha")).on_hover_text(tr!("Match opacity as well as colour"));
             });
         }
         _ => {}
@@ -559,5 +569,34 @@ mod tests {
         assert_eq!(app.find.current, Some(1), "F3 again finds the next result");
         key(&ctx, &mut app, Modifiers::SHIFT);
         assert_eq!(app.find.current, Some(0), "Shift+F3 from the Find field finds the previous result");
+    }
+
+    #[test]
+    fn colour_params_include_alpha_when_requested() {
+        let mut f = FindState { kind: Kind::Color, color: [255, 0, 0, 0], with_color: [0, 255, 0, 255], match_alpha: false, ..Default::default() };
+        let p = f.params();
+        assert_eq!(p["color"], "#ff0000");
+        assert_eq!(p["with"], "#00ff00");
+
+        f.match_alpha = true;
+        let p = f.params();
+        assert_eq!(p["color"], "#ff000000");
+        assert_eq!(p["with"], "#00ff00");
+
+        f.color = [255, 0, 0, 255];
+        f.with_color = [0, 255, 0, 128];
+        let p = f.params();
+        assert_eq!(p["color"], "#ff0000ff");
+        assert_eq!(p["with"], "#00ff0080");
+
+        // Render the Colour tab with match_alpha on to verify layout and labels don't panic.
+        let ctx = egui::Context::default();
+        let session = anicraft_engine::Session::new(anicraft_engine::doc::sample::demo());
+        let mut app = App::with_context(&ctx, session, Some(std::path::PathBuf::from("unused.png")));
+        app.find = f;
+        open(&mut app);
+        for _ in 0..2 {
+            frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        }
     }
 }
