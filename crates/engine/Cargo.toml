@@ -32,11 +32,11 @@ regex.workspace = true
 craft-csv.workspace = true
 # Adobe Photoshop PSD/PSB reader for Import to Stage.
 craft-psd.workspace = true
+# RFC 1952 gzip deflate for animated sticker (.tgs) export (already in the tree through xfl).
+miniz_oxide = "0.8"
 
 [dev-dependencies]
 anicraft-xml.workspace = true
-# Packs the XFL corpus into .fla archives in tests (ADR 0054; already in the tree through xfl).
-miniz_oxide = "0.8"
 # Plug-in test fixtures written in WebAssembly text (Apache-2.0 WITH LLVM-exception).
 wat = "1.228"
 

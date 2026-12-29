@@ -402,6 +402,11 @@ fn export(a: &ExportArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<()
         return Err(CliError::OptionsNotObject);
     }
     p[target] = json!(unicode(&a.output)?);
+    if a.format == "tgs"
+        && let Some(o) = p.as_object_mut()
+    {
+        o.entry("tgs").or_insert_with(|| json!(true));
+    }
     for (key, frame) in [("frame", a.frame), ("from", a.from), ("to", a.to)] {
         if let Some(f) = frame {
             p[key] = json!(zero_based(f));

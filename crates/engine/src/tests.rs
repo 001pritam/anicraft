@@ -2806,6 +2806,77 @@ fn lottie_export_writes_the_movie_and_asks_before_replacing() {
 }
 
 #[test]
+fn tgs_export_gzips_checks_rules_and_honours_strict() {
+    let dir = std::env::temp_dir().join(format!("anicraft-tgs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let decode_gzip = |bytes: &[u8]| -> String {
+        assert!(bytes.len() > 18, "gzip header + trailer");
+        assert_eq!(&bytes[..4], &[0x1f, 0x8b, 0x08, 0x00]);
+        assert_eq!(&bytes[8..10], &[0x02, 0xff]);
+        let payload = &bytes[10..bytes.len() - 8];
+        let raw = miniz_oxide::inflate::decompress_to_vec(payload).expect("valid raw deflate stream");
+        let crc = u32::from_le_bytes(bytes[bytes.len() - 8..bytes.len() - 4].try_into().unwrap());
+        let isize = u32::from_le_bytes(bytes[bytes.len() - 4..].try_into().unwrap());
+        assert_eq!(crc, anicraft_xfl::zip::crc32(&raw));
+        assert_eq!(isize, raw.len() as u32);
+        String::from_utf8(raw).unwrap()
+    };
+
+    // Valid 512x512 @ 60 fps sticker passes all checks.
+    let mut doc = Document::default();
+    doc.stage.width = 512;
+    doc.stage.height = 512;
+    doc.stage.fps = 60.0;
+    let mut s = Session::new(doc);
+    run(&mut s, "draw.rect", json!({"x": 64, "y": 64, "w": 200, "h": 200, "fill": "#3366ff"}));
+    let ok_path = dir.join("sticker.tgs");
+    let v = run(&mut s, "file.export_lottie", json!({"path": ok_path.display().to_string(), "strict": true}));
+    let bytes = std::fs::read(&ok_path).unwrap();
+    assert_eq!(v["tgs"], true);
+    assert_eq!(v["tgs_valid"], true);
+    assert_eq!(v["tgs_issues"], json!([]));
+    assert_eq!(v["bytes"].as_u64(), Some(bytes.len() as u64));
+    assert_eq!(v["report"], "");
+    let json_text = decode_gzip(&bytes);
+    let parsed: Value = serde_json::from_str(&json_text).unwrap();
+    assert_eq!(parsed["tgs"], 1);
+    assert_eq!((parsed["w"].as_u64(), parsed["h"].as_u64(), parsed["fr"].as_u64()), (Some(512), Some(512), Some(60)));
+    assert_eq!(v["json_bytes"].as_u64(), Some(json_text.len() as u64));
+
+    // Explicit tgs: false writes plain Lottie JSON even to a .tgs path.
+    let plain_path = dir.join("plain.tgs");
+    let pv = run(&mut s, "file.export_lottie", json!({"path": plain_path.display().to_string(), "tgs": false}));
+    assert!(pv.get("tgs").is_none());
+    let plain: Value = serde_json::from_str(&std::fs::read_to_string(&plain_path).unwrap()).unwrap();
+    assert!(plain.get("tgs").is_none());
+
+    // strict: true without tgs is rejected.
+    assert!(s.execute("file.export_lottie", &json!({"path": dir.join("bad.json").display().to_string(), "strict": true})).is_err());
+
+    // Invalid sticker (wrong size, wrong fps, solid background, mask) warns when non-strict and refuses when strict.
+    let mut bad = Session::default();
+    run(&mut bad, "draw.rect", json!({"x": 0, "y": 0, "w": 100, "h": 100, "fill": "#ff0000"}));
+    run(&mut bad, "layer.new", json!({"name": "Mask"}));
+    run(&mut bad, "draw.ellipse", json!({"x": 10, "y": 10, "w": 40, "h": 40}));
+    run(&mut bad, "layer.toggle_mask", json!({}));
+    let warn_path = dir.join("warn.tgs");
+    let wv = run(&mut bad, "file.export_lottie", json!({"path": warn_path.display().to_string(), "background": true}));
+    assert_eq!(wv["tgs_valid"], false);
+    let rules: Vec<&str> = wv["tgs_issues"].as_array().unwrap().iter().filter_map(|i| i["rule"].as_str()).collect();
+    for want in ["size", "fps", "solids", "masks"] {
+        assert!(rules.contains(&want), "missing rule {want}: {rules:?}");
+    }
+    assert!(wv["report"].as_str().unwrap().contains("Sticker checks failed:"));
+    assert!(warn_path.is_file());
+
+    let refused_path = dir.join("refused.tgs");
+    let err = bad.execute("file.export_lottie", &json!({"path": refused_path.display().to_string(), "background": true, "strict": true})).unwrap_err();
+    assert!(err.to_string().contains("512×512"), "{err}");
+    assert!(!refused_path.exists(), "strict mode must not write the file");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn html_export_writes_one_page_that_holds_the_interactive_movie() {
     let dir = std::env::temp_dir().join(format!("anicraft-html-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

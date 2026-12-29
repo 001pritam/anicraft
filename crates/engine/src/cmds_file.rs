@@ -107,7 +107,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Export Lottie Animation…",
             menu: "File/Export",
             shortcut: None,
-            params: "{path, from?, to? (movie frames: every scene in order), background? (default false: transparent), confirm?}",
+            params: "{path (.json or .tgs), from?, to? (movie frames: every scene in order), background? (default false: transparent), tgs? (default: true for .tgs paths; gzipped animated sticker with \"tgs\": 1 and rule checks), strict? (default false: refuse to write a .tgs if any sticker rule fails), confirm?}",
             mutates: false,
             run: export_lottie,
         },
@@ -1069,8 +1069,20 @@ pub fn gif_delays(frames: usize, fps: f32) -> Vec<u16> {
         .collect()
 }
 
-/// The movie as a Lottie (JSON) animation, keyed with eases and equal to `evaluate` at every
-/// frame (see `anicraft_render::lottie`, ADR 0089).
+/// Encodes `data` as a deterministic RFC 1952 gzip stream (zero mtime, max deflate compression).
+fn gzip_rfc1952(data: &[u8]) -> Vec<u8> {
+    let compressed = miniz_oxide::deflate::compress_to_vec(data, 9);
+    let mut out = Vec::with_capacity(10 + compressed.len() + 8);
+    // Magic (1f 8b), deflate (08), no flags (00), zero mtime (4 bytes), max compression (02), unknown OS (ff).
+    out.extend_from_slice(&[0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff]);
+    out.extend_from_slice(&compressed);
+    out.extend_from_slice(&anicraft_xfl::zip::crc32(data).to_le_bytes());
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out
+}
+
+/// The movie as a Lottie (JSON) animation or gzipped animated sticker (`.tgs`), keyed with eases
+/// and equal to `evaluate` at every frame (see `anicraft_render::lottie`, ADR 0089).
 fn export_lottie(s: &mut Session, p: &Value) -> Result<Value> {
     let path = PathBuf::from(str_req(p, "path")?);
     let last = s.doc.frame_count().saturating_sub(1);
@@ -1080,15 +1092,56 @@ fn export_lottie(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(EngineError::Param("'to' must not be before 'from'".into()));
     }
     let background = opt_bool(p, "background")?.unwrap_or(false);
+    let is_tgs_ext = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("tgs"));
+    let tgs = opt_bool(p, "tgs")?.unwrap_or(is_tgs_ext);
+    let strict = opt_bool(p, "strict")?.unwrap_or(false);
+    if strict && !tgs {
+        return Err(EngineError::Param("param 'strict' requires 'tgs' (or a .tgs path)".into()));
+    }
     let name: String = path.file_stem().map_or_else(|| "AniCraft".into(), |n| n.to_string_lossy().chars().take(128).collect());
-    let out = anicraft_render::lottie::to_lottie(&s.doc, &name, from, to, background);
-    crate::vfs::write(&path, out.json.as_bytes())?;
-    let summary = if out.report.is_empty() {
-        String::new()
-    } else {
-        format!("Approximated or left out: {}.", out.report.iter().map(|(k, n)| format!("{k} on {n}")).collect::<Vec<_>>().join(", "))
+    let lottie_note = |report: &std::collections::BTreeMap<String, usize>| {
+        if report.is_empty() {
+            String::new()
+        } else {
+            format!("Approximated or left out: {}.", report.iter().map(|(k, n)| format!("{k} on {n}")).collect::<Vec<_>>().join(", "))
+        }
     };
-    Ok(json!({"written": path.display().to_string(), "frames": to - from + 1, "layers": out.layers, "bytes": out.json.len(), "report": summary, "notes": out.report}))
+    if !tgs {
+        let out = anicraft_render::lottie::to_lottie(&s.doc, &name, from, to, background);
+        crate::vfs::write(&path, out.json.as_bytes())?;
+        let summary = lottie_note(&out.report);
+        return Ok(json!({"written": path.display().to_string(), "frames": to - from + 1, "layers": out.layers, "bytes": out.json.len(), "report": summary, "notes": out.report}));
+    }
+    let out = anicraft_render::lottie::to_tgs_json(&s.doc, &name, from, to, background);
+    let gzipped = gzip_rfc1952(out.json.as_bytes());
+    let issues = anicraft_render::lottie::check_tgs(&out.json, gzipped.len());
+    let issue_json: Vec<Value> = issues.iter().map(|i| json!({"rule": i.rule, "message": i.message})).collect();
+    if strict && !issues.is_empty() {
+        let joined = issues.iter().map(|i| i.message.as_str()).collect::<Vec<_>>().join("; ");
+        return Err(EngineError::State(format!("animated sticker (.tgs) checks failed: {joined}")));
+    }
+    crate::vfs::write(&path, &gzipped)?;
+    let mut parts = Vec::new();
+    if !issues.is_empty() {
+        parts.push(format!("Sticker checks failed: {}.", issues.iter().map(|i| i.message.as_str()).collect::<Vec<_>>().join("; ")));
+    }
+    let approx = lottie_note(&out.report);
+    if !approx.is_empty() {
+        parts.push(approx);
+    }
+    let summary = parts.join(" ");
+    Ok(json!({
+        "written": path.display().to_string(),
+        "frames": to - from + 1,
+        "layers": out.layers,
+        "bytes": gzipped.len(),
+        "json_bytes": out.json.len(),
+        "tgs": true,
+        "tgs_valid": issues.is_empty(),
+        "tgs_issues": issue_json,
+        "report": summary,
+        "notes": out.report,
+    }))
 }
 
 /// The movie as one web page that plays in a browser, buttons and frame actions included

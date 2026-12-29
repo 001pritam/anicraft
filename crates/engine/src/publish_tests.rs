@@ -305,3 +305,22 @@ fn plugins_may_read_but_not_change_or_run_publishing() {
     assert!(plugin_may_call("publish.settings_set").is_err());
     assert!(plugin_may_call("file.publish").is_err());
 }
+
+#[test]
+fn publish_lottie_tgs_writes_gzipped_sticker_and_reports_rules() {
+    let (mut s, dir) = saved("sticker");
+    run(&mut s, "publish.settings_set", json!({"format": "html", "enabled": false}));
+    run(&mut s, "publish.settings_set", json!({"format": "lottie", "enabled": true, "output": "{name}.tgs", "tgs": true}));
+    let v = run(&mut s, "file.publish", json!({}));
+    assert_eq!(v["published"].as_u64(), Some(1), "{v}");
+    let report = v["report"].as_str().unwrap();
+    assert!(report.contains("Sticker checks failed:"), "{report}");
+    let bytes = std::fs::read(dir.join("walk.tgs")).unwrap();
+    assert_eq!(&bytes[..3], &[0x1f, 0x8b, 0x08]);
+
+    // Strict mode fails the publish step when a sticker rule fails.
+    run(&mut s, "publish.settings_set", json!({"format": "lottie", "strict": true}));
+    let sv = run(&mut s, "file.publish", json!({"confirm": true}));
+    assert_eq!(sv["failed"].as_u64(), Some(1), "{sv}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

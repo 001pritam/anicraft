@@ -52,7 +52,7 @@ pub(crate) enum Command {
     Webp(MotionArgs),
     /// Export in any format: a built-in one or an exporter plug-in
     ///
-    /// The built-in formats are gif, apng, webp, lottie, html, video, svg, png, png-sequence,
+    /// The built-in formats are gif, apng, webp, lottie, tgs, html, video, svg, png, png-sequence,
     /// svg-sequence and sprite-sheet; exporter plug-ins are named by id and need --plugins.
     /// `formats` lists them all. --options are the plug-in's options, or a built-in's extra
     /// params, as a JSON object.
