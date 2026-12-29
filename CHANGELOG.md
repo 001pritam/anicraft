@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* **Choosing No colour closes the colour picker, and the stage is the tools' again at once**
+  (#1047). The Stroke picker stayed open after No colour turned the stroke off; it now closes
+  like an ordinary swatch. Closing a picker by a swatch, No colour, or a colour taken from the
+  stage also hands the stage back immediately, so a Pen press straight after closing is no
+  longer swallowed.
 * **A failed autosave of a document in another tab is reported and retried.** Autosave now
   checks the documents in the background tabs as well as the shown one. When a copy of a
   background document fails, the status bar names that document and AniCraft keeps trying
