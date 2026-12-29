@@ -112,6 +112,20 @@ Some things can't be written exactly; the status bar names them after the export
 * stretched round gradients (drawn as circles), gradient focal points (drawn centred),
   reflected or repeated gradients (drawn extended) and linear-RGB gradients.
 
+#### Animated stickers (`.tgs`)
+
+Saving as `.tgs` (or passing `tgs: true` to `file.export_lottie`, `--format tgs` on the command
+line, or turning on **Animated sticker (.tgs)** in Publish Settings) writes a gzipped Lottie file
+with `"tgs": 1` at the top level and checks the animated sticker rules (the format used by apps
+such as Telegram): `512 × 512` px canvas, `60` fps, at most `3` s, at most `64` KB compressed,
+and no embedded assets, solid layers (including the stage background), image layers, text layers,
+3D or auto-oriented layers, time stretch or remapping, masks, track mattes, layer effects or
+styles, expressions, merge paths, star shapes, gradient strokes or repeaters.
+
+By default AniCraft writes the file and lists every broken rule in the status bar and result
+report. Turn on **Refuse if a sticker rule fails** (or pass `strict: true`) to fail before writing
+when any rule is broken.
+
 ### HTML canvas
 
 One self-contained web page that plays in any modern browser. Open it from your disk, put it on
@@ -157,7 +171,7 @@ work. Your choices are saved in the document, and every change can be undone.
 | Animated GIF | Frames, Scale, Loop |
 | Animated PNG, Animated WebP | Frames, Scale, Playback (Loop forever or a number of plays), Stage colour as background |
 | Video | Frames, Scale, Include sound |
-| Lottie | Frames, Stage colour as background |
+| Lottie | Frames, Stage colour as background, Animated sticker (`.tgs`), Refuse if a sticker rule fails |
 | Sprite sheet | Frames, Scale, Columns, Padding, Stage colour as background |
 | PNG sequence | Frames, Scale, Stage colour as background |
 | PNG image | Frame (or **Playhead**), Scale, Stage colour as background |

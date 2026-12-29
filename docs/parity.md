@@ -57,7 +57,7 @@ AniCraft is an independent, open-source project, and is not affiliated with or e
 The counts are of the rows below, so they weigh a small feature like a large one. The backlog,
 not this table, says what matters most.
 
-**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 19 yes, 1 no (window 1, os 0, engine-gap 0), 0 partial, 330 unknown.**
+**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 20 yes, 1 no (window 1, os 0, engine-gap 0), 0 partial, 329 unknown.**
 The **Headless** column at the end of each table says whether `anicraft-cli` and its MCP server (`anicraft-cli mcp`) can do the feature without the desktop window. An empty cell is `unknown`, the starting value. A row can be `yes` only when it cites a command id from the registry the CLI and the MCP server load (see the [command reference](guide/reference/commands.md)); the first rows are marked (a few more already cite ids, such as `align.match_width`, and can be checked next), and `yes` is never written without one. A checked row that isn't reachable says `no (<reach>)` or `partial (<reach>)`, where the reach is `window` (needs the desktop window, a dialog or the pointer), `os` (needs an OS or online service the engine doesn't wrap) or `engine-gap` (could be a command, isn't one yet). A `partial` row's notes also say which part a headless client can do. Update the counts here when you mark rows.
 
 ## Workspace and panels
@@ -424,7 +424,7 @@ The **Headless** column at the end of each table says whether `anicraft-cli` and
 | Sprite sheet with data | **done** | JSON. Missing: other engines' data formats (P-036). |
 | Texture atlas for game engines | **missing** | P-036. |
 | Animated PNG and WebP | **ours** | [ADR 0063](adr/0063-animated-png-and-webp-export.md). Lossy WebP is missing: no permissive encoder exists. |
-| Lottie | **ours** | [ADR 0089](adr/0089-lottie-keyframes-and-eases.md). |
+| Lottie | **ours** | [ADR 0089](adr/0089-lottie-keyframes-and-eases.md). Also exports gzipped animated stickers (`.tgs`, `"tgs": 1`) with rule checks (`tgs`, `strict`). | yes: `file.export_lottie` |
 | Audio file | **done** | WAV. |
 | SWF | **won't do** | The player is retired and blocked by browsers. Artwork from SWF files is a separate question: see Import. |
 | Projectors (stand-alone players) | **won't do** | Retired with the player. |

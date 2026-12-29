@@ -57,6 +57,24 @@ pub struct LottieExport {
 pub const STEPPED: &str =
     "motion keyed frame by frame (Elastic, Sine and similar eases, motion guides, tweens inside tweening symbols: no Lottie ease draws them)";
 
+/// Required canvas width and height for animated stickers (`.tgs`).
+pub const TGS_SIZE: u32 = 512;
+/// Required frame rate for animated stickers (`.tgs`).
+pub const TGS_FPS: f32 = 60.0;
+/// Maximum duration in seconds for animated stickers (`.tgs`).
+pub const TGS_MAX_SECONDS: f64 = 3.0;
+/// Maximum gzipped file size in bytes for animated stickers (`.tgs`, 64 KiB).
+pub const TGS_MAX_BYTES: usize = 64 * 1024;
+/// Maximum JSON nesting depth inspected by [`check_tgs`].
+const TGS_MAX_DEPTH: usize = 64;
+
+/// A single animated sticker (`.tgs`) rule violation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TgsIssue {
+    pub rule: &'static str,
+    pub message: String,
+}
+
 /// How animated values are keyed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LottieKeys {
@@ -564,8 +582,19 @@ pub fn to_lottie(doc: &Document, name: &str, from: u32, to: u32, background: boo
     to_lottie_keyed(doc, name, from, to, background, LottieKeys::Eased)
 }
 
+/// [`to_lottie`] with the top-level `"tgs": 1` animated sticker marker.
+///
+/// Use [`check_tgs`] with the gzipped byte length to validate all sticker rules.
+pub fn to_tgs_json(doc: &Document, name: &str, from: u32, to: u32, background: bool) -> LottieExport {
+    to_lottie_inner(doc, name, from, to, background, LottieKeys::Eased, true)
+}
+
 /// [`to_lottie`], keyed the way `keys` says.
 pub fn to_lottie_keyed(doc: &Document, name: &str, from: u32, to: u32, background: bool, keys: LottieKeys) -> LottieExport {
+    to_lottie_inner(doc, name, from, to, background, keys, false)
+}
+
+fn to_lottie_inner(doc: &Document, name: &str, from: u32, to: u32, background: bool, keys: LottieKeys, tgs: bool) -> LottieExport {
     let names: HashMap<u64, String> = doc
         .scenes
         .iter()
@@ -848,7 +877,7 @@ pub fn to_lottie_keyed(doc: &Document, name: &str, from: u32, to: u32, backgroun
                 "sc": bg.to_hex(), "sw": doc.stage.width, "sh": doc.stage.height}));
         }
     }
-    let root = json!({
+    let mut root = json!({
         "v": "5.7.0",
         "fr": n(doc.stage.fps),
         "ip": 0,
@@ -861,8 +890,204 @@ pub fn to_lottie_keyed(doc: &Document, name: &str, from: u32, to: u32, backgroun
         "layers": layers,
         "meta": {"g": format!("AniCraft {}", env!("CARGO_PKG_VERSION"))}
     });
+    if tgs {
+        root["tgs"] = json!(1);
+    }
     let report = notes.into_iter().map(|(k, v)| (k.to_string(), v.len())).collect();
     LottieExport { json: root.to_string(), layers: artwork_layers, report }
+}
+
+/// Checks an exported Lottie JSON string and its gzipped byte length against the animated
+/// sticker (`.tgs`) rules: `"tgs": 1`, `512 × 512` px, `60` fps, at most `3` s, at most `64 KiB`
+/// compressed, and no assets, solids, images, text, 3D or auto-oriented layers, time stretch/remap,
+/// masks, track mattes, layer effects/styles, expressions, or unsupported shape modifiers.
+pub fn check_tgs(json: &str, compressed_bytes: usize) -> Vec<TgsIssue> {
+    let Ok(root) = serde_json::from_str::<Value>(json) else {
+        return vec![TgsIssue { rule: "json", message: "output is not valid JSON".into() }];
+    };
+    check_tgs_value(&root, compressed_bytes)
+}
+
+/// Checks a parsed Lottie JSON value and its gzipped byte length against the `.tgs` rules.
+pub fn check_tgs_value(root: &Value, compressed_bytes: usize) -> Vec<TgsIssue> {
+    let mut issues = Vec::new();
+    let push = |issues: &mut Vec<TgsIssue>, rule: &'static str, message: String| {
+        issues.push(TgsIssue { rule, message });
+    };
+
+    if root.get("tgs").and_then(Value::as_u64) != Some(1) {
+        push(&mut issues, "tgs_marker", "missing top-level \"tgs\": 1 marker".into());
+    }
+
+    let w = root.get("w").and_then(Value::as_u64);
+    let h = root.get("h").and_then(Value::as_u64);
+    if w != Some(u64::from(TGS_SIZE)) || h != Some(u64::from(TGS_SIZE)) {
+        let got_w = w.map_or_else(|| "missing".into(), |v| v.to_string());
+        let got_h = h.map_or_else(|| "missing".into(), |v| v.to_string());
+        push(&mut issues, "size", format!("canvas size must be {TGS_SIZE}×{TGS_SIZE} px (got {got_w}×{got_h})"));
+    }
+
+    let fr = root.get("fr").and_then(Value::as_f64);
+    if !fr.is_some_and(|f| f.is_finite() && (f - f64::from(TGS_FPS)).abs() <= 1e-3) {
+        let got = fr.map_or_else(|| "missing".into(), |v| format!("{v}"));
+        push(&mut issues, "fps", format!("frame rate must be {TGS_FPS} fps (got {got})"));
+    }
+
+    let ip = root.get("ip").and_then(Value::as_f64).unwrap_or(0.0);
+    let op = root.get("op").and_then(Value::as_f64).unwrap_or(0.0);
+    let frames = op - ip;
+    if !frames.is_finite() || frames <= 0.0 {
+        push(&mut issues, "duration", "animation must contain at least 1 frame".into());
+    } else if let Some(fps) = fr.filter(|f| f.is_finite() && *f > 0.0) {
+        let seconds = frames / fps;
+        if seconds > TGS_MAX_SECONDS + 1e-4 {
+            push(
+                &mut issues,
+                "duration",
+                format!("duration must be at most {TGS_MAX_SECONDS} s (got {seconds:.2} s: {frames} frames at {fps} fps)"),
+            );
+        }
+    }
+
+    if compressed_bytes > TGS_MAX_BYTES {
+        push(
+            &mut issues,
+            "file_size",
+            format!("compressed file size must be at most {} bytes (64 KB; got {compressed_bytes} bytes)", TGS_MAX_BYTES),
+        );
+    }
+
+    let mut counts = TgsFeatureCounts::default();
+    if let Some(assets) = root.get("assets").and_then(Value::as_array) {
+        for asset in assets {
+            if let Some(layers) = asset.get("layers").and_then(Value::as_array) {
+                scan_tgs_layers(layers, &mut counts, 1);
+            } else {
+                counts.assets += 1;
+            }
+        }
+    }
+    if let Some(layers) = root.get("layers").and_then(Value::as_array) {
+        scan_tgs_layers(layers, &mut counts, 1);
+    }
+    scan_tgs_expressions(root, &mut counts, 0);
+
+    for (count, rule, label) in [
+        (counts.assets, "assets", "embedded or external asset"),
+        (counts.solids, "solids", "solid layer (including stage background)"),
+        (counts.images, "images", "image layer"),
+        (counts.text, "text", "text layer"),
+        (counts.layers_3d, "3d_layers", "3D layer"),
+        (counts.auto_orient, "auto_orient", "auto-oriented layer"),
+        (counts.time_stretch, "time_stretch", "time-stretched or time-remapped layer"),
+        (counts.masks, "masks", "mask"),
+        (counts.track_mattes, "track_mattes", "track matte (soft mask)"),
+        (counts.layer_effects, "layer_effects", "layer effect or style"),
+        (counts.expressions, "expressions", "expression"),
+        (counts.unsupported_shapes, "unsupported_shapes", "unsupported shape item (merge path, star, gradient stroke or repeater)"),
+    ] {
+        if count > 0 {
+            let plural = if count == 1 { "" } else { "s" };
+            push(&mut issues, rule, format!("{label} not allowed in .tgs stickers ({count} {label}{plural})"));
+        }
+    }
+    issues
+}
+
+#[derive(Default)]
+struct TgsFeatureCounts {
+    assets: usize,
+    solids: usize,
+    images: usize,
+    text: usize,
+    layers_3d: usize,
+    auto_orient: usize,
+    time_stretch: usize,
+    masks: usize,
+    track_mattes: usize,
+    layer_effects: usize,
+    expressions: usize,
+    unsupported_shapes: usize,
+}
+
+fn scan_tgs_layers(layers: &[Value], counts: &mut TgsFeatureCounts, depth: usize) {
+    if depth > TGS_MAX_DEPTH {
+        return;
+    }
+    for layer in layers {
+        let ty = layer.get("ty").and_then(Value::as_u64);
+        match ty {
+            Some(1) => counts.solids += 1,
+            Some(2) => counts.images += 1,
+            Some(5) => counts.text += 1,
+            _ => {}
+        }
+        if layer.get("ddd").and_then(Value::as_u64).unwrap_or(0) != 0 {
+            counts.layers_3d += 1;
+        }
+        if layer.get("ao").and_then(Value::as_u64).unwrap_or(0) != 0 {
+            counts.auto_orient += 1;
+        }
+        let stretched = layer.get("sr").and_then(Value::as_f64).is_some_and(|sr| (sr - 1.0).abs() > 1e-6);
+        if stretched || layer.get("tm").is_some_and(|v| !v.is_null()) {
+            counts.time_stretch += 1;
+        }
+        let has_mask = layer.get("hasMask").and_then(Value::as_bool).unwrap_or(false);
+        let mask_props = layer.get("masksProperties").and_then(Value::as_array).is_some_and(|m| !m.is_empty());
+        if has_mask || mask_props {
+            counts.masks += 1;
+        }
+        let has_tt = layer.get("tt").and_then(Value::as_u64).is_some_and(|v| v != 0);
+        let has_td = layer.get("td").and_then(Value::as_u64).is_some_and(|v| v != 0);
+        if has_tt || has_td {
+            counts.track_mattes += 1;
+        }
+        let has_ef = layer.get("ef").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+        let has_sy = layer.get("sy").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+        if has_ef || has_sy {
+            counts.layer_effects += 1;
+        }
+        if let Some(shapes) = layer.get("shapes").and_then(Value::as_array) {
+            scan_tgs_shapes(shapes, counts, depth + 1);
+        }
+    }
+}
+
+fn scan_tgs_shapes(items: &[Value], counts: &mut TgsFeatureCounts, depth: usize) {
+    if depth > TGS_MAX_DEPTH {
+        return;
+    }
+    for item in items {
+        if matches!(item.get("ty").and_then(Value::as_str), Some("mm" | "sr" | "gs" | "rp")) {
+            counts.unsupported_shapes += 1;
+        }
+        if let Some(inner) = item.get("it").and_then(Value::as_array) {
+            scan_tgs_shapes(inner, counts, depth + 1);
+        }
+    }
+}
+
+fn scan_tgs_expressions(value: &Value, counts: &mut TgsFeatureCounts, depth: usize) {
+    if depth > TGS_MAX_DEPTH {
+        return;
+    }
+    match value {
+        Value::Object(map) => {
+            for (k, v) in map {
+                if k == "x" && matches!(v, Value::String(s) if !s.trim().is_empty()) {
+                    counts.expressions += 1;
+                } else {
+                    scan_tgs_expressions(v, counts, depth + 1);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for v in items {
+                scan_tgs_expressions(v, counts, depth + 1);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Lottie's layer blend mode for ours, where it has one.
@@ -2119,5 +2344,80 @@ mod tests {
         assert_eq!(layers[0]["refId"], layers[2]["refId"]);
         assert_eq!(e.report.get("bitmap fills (not exported yet)"), Some(&1), "{:?}", e.report);
         assert!(e.report.keys().any(|k| k.contains("colour effects on bitmaps")), "{:?}", e.report);
+    }
+
+    #[test]
+    fn tgs_json_sets_marker_and_valid_sticker_passes_all_rules() {
+        let mut doc = Document::default();
+        doc.stage.width = TGS_SIZE;
+        doc.stage.height = TGS_SIZE;
+        doc.stage.fps = TGS_FPS;
+        let e = to_tgs_json(&doc, "sticker", 0, 179, false);
+        let v = parse(&e);
+        assert_eq!(v["tgs"], 1);
+        assert!(check_tgs(&e.json, 2048).is_empty(), "512x512, 60 fps, 3.0 s passes");
+        // Regular Lottie export keeps no tgs marker.
+        let plain = parse(&to_lottie(&doc, "plain", 0, 0, false));
+        assert!(plain.get("tgs").is_none());
+    }
+
+    #[test]
+    fn check_tgs_reports_every_broken_rule() {
+        let base = json!({
+            "tgs": 1,
+            "v": "5.7.0",
+            "fr": 60,
+            "ip": 0,
+            "op": 60,
+            "w": 512,
+            "h": 512,
+            "assets": [],
+            "layers": [],
+        });
+        assert!(check_tgs_value(&base, TGS_MAX_BYTES).is_empty());
+
+        let rules = |v: Value, size: usize| -> Vec<&'static str> {
+            check_tgs_value(&v, size).into_iter().map(|i| i.rule).collect()
+        };
+        assert_eq!(rules(json!({"w": 512, "h": 512, "fr": 60, "ip": 0, "op": 1}), 10), vec!["tgs_marker"]);
+        assert_eq!(rules(json!({ "tgs": 1, "w": 640, "h": 480, "fr": 60, "ip": 0, "op": 10 }), 10), vec!["size"]);
+        assert_eq!(rules(json!({ "tgs": 1, "w": 512, "h": 512, "fr": 24, "ip": 0, "op": 10 }), 10), vec!["fps"]);
+        assert_eq!(rules(json!({ "tgs": 1, "w": 512, "h": 512, "fr": 60, "ip": 0, "op": 181 }), 10), vec!["duration"]);
+        assert_eq!(rules(json!({ "tgs": 1, "w": 512, "h": 512, "fr": 60, "ip": 10, "op": 10 }), 10), vec!["duration"]);
+        assert_eq!(rules(base.clone(), TGS_MAX_BYTES + 1), vec!["file_size"]);
+        assert_eq!(check_tgs("{not json", 10)[0].rule, "json");
+
+        let mut features = base;
+        features["assets"] = json!([
+            {"id": "img_0", "p": "data:image/png;base64,AA==", "e": 1},
+            {"id": "pre_0", "layers": [{"ty": 4, "shapes": [{"ty": "gr", "it": [{"ty": "rp"}]}]}]},
+        ]);
+        features["layers"] = json!([
+            {"ty": 1, "ddd": 1, "ao": 1, "sr": 2, "tm": {}, "hasMask": true, "tt": 1, "ef": [{}]},
+            {"ty": 2},
+            {"ty": 5, "ks": {"o": {"a": 0, "k": 100, "x": "100"}}},
+            {"ty": 4, "shapes": [{"ty": "mm"}, {"ty": "sr"}, {"ty": "gs"}]},
+        ]);
+        let got = rules(features, 1024);
+        for want in [
+            "assets",
+            "solids",
+            "images",
+            "text",
+            "3d_layers",
+            "auto_orient",
+            "time_stretch",
+            "masks",
+            "track_mattes",
+            "layer_effects",
+            "expressions",
+            "unsupported_shapes",
+        ] {
+            assert!(got.contains(&want), "missing rule {want}: {got:?}");
+        }
+        // Track matte (soft mask) emitted by the exporter is also caught.
+        let soft = to_tgs_json(&soft_mask_doc(anicraft_doc::MaskMode::Alpha), "soft", 0, 0, false);
+        let soft_rules: Vec<&str> = check_tgs(&soft.json, 1024).into_iter().map(|i| i.rule).collect();
+        assert!(soft_rules.contains(&"track_mattes"), "{soft_rules:?}");
     }
 }

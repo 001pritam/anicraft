@@ -129,7 +129,13 @@ fn export_any_format_built_in_or_plugin() {
     }
     // An unknown format names the known ones; options must be an object for a built-in.
     let err = failed(&["export", "--sample", "--format", "nope", "--out", "x"]);
-    assert!(err.contains("lottie") && err.contains("--plugins"), "{err}");
+    assert!(err.contains("lottie") && err.contains("tgs") && err.contains("--plugins"), "{err}");
+    // --format tgs forces gzipped .tgs output even when the filename lacks the .tgs suffix.
+    let sticker = dir.join("sticker.out");
+    let out = ok(&["export", "--sample", "--format", "tgs", "--out", sticker.to_str().unwrap()]);
+    let res: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(res["tgs"], true);
+    assert_eq!(&std::fs::read(&sticker).unwrap()[..3], &[0x1f, 0x8b, 0x08]);
     let got = invoke(["export", "--sample", "--format", "svg", "--out", svg.to_str().unwrap(), "--options", "[1]"]);
     assert_eq!((got.code, got.err.as_str()), (2, "error: --options must be a JSON object\n"));
 }

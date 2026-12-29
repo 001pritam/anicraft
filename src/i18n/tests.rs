@@ -818,6 +818,18 @@ fn status_lines_for_every_result_are_translated() {
             }
         }
     }
+    for (valid, shape) in [(true, "tgs-valid"), (false, "tgs-invalid")] {
+        let mut tgs = full.clone();
+        tgs["tgs"] = json!(true);
+        tgs["tgs_valid"] = json!(valid);
+        app.status = None;
+        app.announce("file.export_lottie", &tgs, 2);
+        if let Some(s) = &app.status
+            && !s.text.chars().any(pseudo::is_accented)
+        {
+            plain.push(format!("file.export_lottie ({shape}): {:?}", s.text));
+        }
+    }
     assert!(plain.is_empty(), "status lines in plain English:\n{}", plain.join("\n"));
 }
 

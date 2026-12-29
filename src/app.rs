@@ -4077,8 +4077,21 @@ impl App {
             }
             "file.export_lottie" => {
                 let report = v["report"].as_str().filter(|r| !r.is_empty()).map(|r| format!(" {r}")).unwrap_or_default();
-                let done = trn!("Exported {path} ({n} frame, {layers} layers).", "Exported {path} ({n} frames, {layers} layers).", v["frames"].as_u64().unwrap_or(0), path = v["written"].as_str().unwrap_or(""), layers = v["layers"]);
-                self.status_ok(format!("{done}{report}"));
+                let frames = v["frames"].as_u64().unwrap_or(0);
+                let path = v["written"].as_str().unwrap_or("");
+                if v["tgs"] == true {
+                    let kb = v["bytes"].as_u64().unwrap_or(0).div_ceil(1024);
+                    if v["tgs_valid"] == false {
+                        let done = trn!("Exported {path} ({n} frame, {kb} KB), but sticker checks failed.", "Exported {path} ({n} frames, {kb} KB), but sticker checks failed.", frames, path = path, kb = kb);
+                        self.status_err(format!("{done}{report}"));
+                    } else {
+                        let done = trn!("Exported {path} ({n} frame, {kb} KB, sticker checks passed).", "Exported {path} ({n} frames, {kb} KB, sticker checks passed).", frames, path = path, kb = kb);
+                        self.status_ok(format!("{done}{report}"));
+                    }
+                } else {
+                    let done = trn!("Exported {path} ({n} frame, {layers} layers).", "Exported {path} ({n} frames, {layers} layers).", frames, path = path, layers = v["layers"]);
+                    self.status_ok(format!("{done}{report}"));
+                }
             }
             // In a browser a sequence's frames arrive as one archive named after the folder.
             "file.export_png_sequence" | "file.export_svg_sequence" if self.web_archive.is_some() => self.status_ok(tr!("Exported {path} to your downloads", path = self.web_archive.as_deref().unwrap_or(""))),
@@ -4416,7 +4429,7 @@ impl App {
             "file.export_svg" => Some((tr_noop!("Export frame as SVG"), "path", format!("frame_{:04}.svg", self.s.frame + 1))),
             "file.export_sprite_sheet" => Some((tr_noop!("Export sprite sheet (PNG + JSON frame map)"), "path", "sprites.png".to_string())),
             "file.export_video" => Some((tr_noop!("Export video (.webm or .mp4, made with your ffmpeg)"), "path", "animation.webm".to_string())),
-            "file.export_lottie" => Some((tr_noop!("Export Lottie animation (JSON, for web and apps)"), "path", "animation.json".to_string())),
+            "file.export_lottie" => Some((tr_noop!("Export Lottie animation (.json) or animated sticker (.tgs)"), "path", "animation.json".to_string())),
             "file.export_html" => Some((tr_noop!("Export HTML canvas (one web page)"), "path", "movie.html".to_string())),
             "file.export_audio" => Some((tr_noop!("Export audio (the movie's soundtrack as a WAV)"), "path", "soundtrack.wav".to_string())),
             "file.import_to_library" => Some((tr_noop!("Import to library (WAV, OGG or MP3 sound; PNG, JPEG, BMP, WebP or GIF image)"), "path", "sound.wav".to_string())),

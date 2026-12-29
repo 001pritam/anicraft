@@ -105,7 +105,7 @@ impl PublishFormat {
             PublishFormat::Apng => &["png", "apng"],
             PublishFormat::Webp => &["webp"],
             PublishFormat::Video => &["webm", "mp4"],
-            PublishFormat::Lottie => &["json"],
+            PublishFormat::Lottie => &["json", "tgs"],
             PublishFormat::SpriteSheet | PublishFormat::Png => &["png"],
             PublishFormat::PngSequence => &[],
             PublishFormat::Svg => &["svg"],
@@ -204,10 +204,14 @@ format_settings!(
     }
 );
 format_settings!(
-    /// A Lottie animation (`file.export_lottie`).
+    /// A Lottie animation or animated sticker (`.tgs`, `file.export_lottie`).
     LottieSettings, PublishFormat::Lottie, false, {
         range: FrameRange = FrameRange::default(),
         background: bool = false,
+        /// Write a gzipped animated sticker (`.tgs`, with `"tgs": 1` and rule checks).
+        tgs: bool = false,
+        /// Refuse to write a `.tgs` sticker when any sticker rule fails.
+        strict: bool = false,
     }
 );
 format_settings!(

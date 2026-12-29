@@ -497,6 +497,13 @@ fn options(app: &mut App, ui: &mut egui::Ui, f: PublishFormat) {
         PublishFormat::Lottie => {
             range_row(app, ui, f, p.lottie.range);
             check(app, ui, f, "background", p.lottie.background, tr!("Stage colour as background"), tr!("Off: transparent"));
+            check(app, ui, f, "tgs", p.lottie.tgs, tr!("Animated sticker (.tgs)"), tr!("Gzipped Lottie with sticker rule checks (512×512 px, 60 fps, ≤ 3 s, ≤ 64 KB)"));
+            if p.lottie.tgs {
+                check(app, ui, f, "strict", p.lottie.strict, tr!("Refuse if a sticker rule fails"), tr!("Off: write the file and report every rule it breaks"));
+                if !p.lottie.output.trim().to_ascii_lowercase().ends_with(".tgs") {
+                    form_note(ui, FORM_LABEL_DIALOG, text(Type::Caption, tr!("End the output name in .tgs for sticker apps.")));
+                }
+            }
         }
         PublishFormat::SpriteSheet => {
             let sh = &p.sprite_sheet;
