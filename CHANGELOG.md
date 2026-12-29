@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **Safer saving over existing files.** Save refuses when the file changed on disk since the
+  document was opened or last saved, so a newer version is not overwritten; Save As still keeps
+  your version under another name, and reopening the file takes the version on disk. A read-only
+  document file is not replaced, and a replaced document keeps its file permissions. A recovery
+  copy no longer points Save at an original that changed after the copy was written, even within
+  the same second.
 * **Publish reports failure to scripts and assistants.** When a format fails or a publish is
   cancelled, `file.publish` now exits with status 1 on the command line, marks the assistant
   tool result as an error, and sets `"ok": false` in `serve`. The full report (each format's

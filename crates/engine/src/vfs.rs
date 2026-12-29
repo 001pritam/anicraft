@@ -437,6 +437,74 @@ pub fn remove_file(path: &Path) -> io::Result<()> {
     mem(|m| m.remove_file(path)).unwrap_or_else(|| std::fs::remove_file(path))
 }
 
+/// The SHA-256 of the file at `path`, as lowercase hex, or `None` where there is no file. A disk
+/// file is read in fixed-size pieces, so it is never held in memory whole. Checked as a probe
+/// rather than a read: a save may replace this file, so the folder it is in may be a write-only
+/// automation root.
+pub fn sha256_hex(path: &Path) -> io::Result<Option<String>> {
+    use sha2::Digest;
+    check(path, Access::Probe)?;
+    if let Some(stored) = mem(|m| m.read(path)) {
+        return match stored {
+            Ok(bytes) => Ok(Some(format!("{:x}", sha2::Sha256::digest(&bytes)))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        };
+    }
+    // Only a regular file is read. The metadata is checked before opening, since opening a FIFO
+    // for reading blocks; the opened handle is checked again in case the path changed meanwhile.
+    let not_regular = || io::Error::new(io::ErrorKind::InvalidInput, format!("{} is not a regular file", path.display()));
+    match std::fs::metadata(path) {
+        Ok(meta) if !meta.is_file() => return Err(not_regular()),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(not_regular());
+    }
+    let mut hash = sha2::Sha256::new();
+    let mut piece = vec![0u8; 64 * 1024];
+    loop {
+        match std::io::Read::read(&mut file, &mut piece) {
+            Ok(0) => break,
+            Ok(n) => hash.update(&piece[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(Some(format!("{:x}", hash.finalize())))
+}
+
+/// The permissions of the file at `path`, or `None` where there is no file. The in-memory store
+/// has no permissions, so it always answers `None`.
+pub fn permissions(path: &Path) -> io::Result<Option<std::fs::Permissions>> {
+    check(path, Access::Probe)?;
+    if in_memory() {
+        return Ok(None);
+    }
+    match std::fs::metadata(path) {
+        Ok(meta) => Ok(Some(meta.permissions())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Sets the permissions of the file at `path` (`std::fs::set_permissions`). Nothing to set in
+/// the in-memory store.
+pub fn set_permissions(path: &Path, perms: std::fs::Permissions) -> io::Result<()> {
+    check(path, Access::Write)?;
+    if in_memory() {
+        return Ok(());
+    }
+    std::fs::set_permissions(path, perms)
+}
+
 /// The entries of folder `dir`, at most `limit` (none if it can't be read).
 pub fn list(dir: &Path, limit: usize) -> Vec<PathBuf> {
     if check(dir, Access::Read).is_err() {
@@ -518,6 +586,15 @@ mod tests {
         assert_eq!(Writer::create_new(&f).err().map(|e| e.kind()), Some(io::ErrorKind::AlreadyExists));
         assert_eq!(std::fs::read(&f).unwrap(), b"a");
         assert_ne!(random_suffix(), random_suffix());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn fingerprinting_refuses_what_is_not_a_regular_file() {
+        let dir = std::env::temp_dir().join(format!("anicraft-vfs-{}-{}", std::process::id(), random_suffix()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(sha256_hex(&dir).unwrap_err().kind(), io::ErrorKind::InvalidInput, "a folder is not hashed");
+        assert_eq!(sha256_hex(&dir.join("missing.anicraft")).unwrap(), None);
         std::fs::remove_dir_all(&dir).ok();
     }
 
