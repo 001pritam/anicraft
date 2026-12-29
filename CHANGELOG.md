@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* **Exports and publishing protect the files they would replace.** An export never replaces
+  the document it was made from, even when you confirm, and a hard link to that document
+  counts as the document too, on Windows as on Unix.
+  A PNG or SVG sequence asks before it replaces a frame, by the frame's name, also where its
+  folder can't be listed, and asks about no other file in the folder. Publish lists and asks
+  about each frame file it writes, so a frame another program put there isn't replaced
+  without asking, and two formats can't write the same frame. A sprite sheet's image must be
+  a `.png` file, with its frame map beside it as `.json`, and the two can't be one file.
 * **Break Apart keeps a faded shape's look.** Breaking apart a half-transparent instance whose
   artwork is a filled, stroked shape no longer changes how it looks: the shape now fades as one,
   so where its stroke lies over its fill the two no longer show through each other.
