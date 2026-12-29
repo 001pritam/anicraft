@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+* **Publish reports failure to scripts and assistants.** When a format fails or a publish is
+  cancelled, `file.publish` now exits with status 1 on the command line, marks the assistant
+  tool result as an error, and sets `"ok": false` in `serve`. The full report (each format's
+  files and messages) is still shown with the error, and a publish where only some formats
+  worked still lists the files it wrote. Skipped formats alone still count as success.
+* **Publish warns when artwork was left out.** When a format's frame is too large to draw and
+  artwork is left out, the publish report says so, and the warning is kept in the result for
+  scripts and assistants.
+* **The browser archive failure is no longer hidden.** In the browser version, when several
+  published files can't be packed into one ZIP download, the final status now shows that
+  failure instead of a success message.
+* **A finished format is never dropped from the publish report.** A format's result could go
+  missing from the report when the publish finished at the same moment it arrived.
 * **Exports and publishing protect the files they would replace.** An export never replaces
   the document it was made from, even when you confirm, and a hard link to that document
   counts as the document too, on Windows as on Unix.
