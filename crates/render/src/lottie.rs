@@ -8,10 +8,10 @@
 //! keyframes (ADR 0089): a value that stays put is one value; one that travels the way a tween
 //! of the document eases it (linear, Classic Ease, Bézier and custom curves, Quad, Cubic, Back
 //! and Bounce) is a few keys with Lottie's own Bézier eases, a curve of several pieces split
-//! into one key per piece; and what no Lottie ease draws (Elastic, Sine and the other curved
-//! presets, a tween inside a tweened symbol, a morph, motion along a curved path) is a hold key
-//! at every frame where it changes. Each eased span is checked at every frame against what was
-//! sampled, so any Lottie player shows exactly AniCraft's frames.
+//! into one key per piece; Quart, Quint, Sine and Circ are fitted with verified Bézier pieces;
+//! and what no Lottie ease draws (Elastic, a tween inside a tweened symbol, a morph, motion along
+//! a curved path) is a hold key at every frame where it changes. Each eased span is checked at
+//! every frame against what was sampled, so any Lottie player shows exactly AniCraft's frames.
 //!
 //! Artwork whose placement changes keeps its outline in its own space under a group transform
 //! (position, scale, rotation, skew) that carries the motion, so a turning or growing object is
@@ -55,7 +55,7 @@ pub struct LottieExport {
 /// The report line for artwork keyed frame by frame while it moves: exact at every frame,
 /// held between frames (ADR 0089).
 pub const STEPPED: &str =
-    "motion keyed frame by frame (Elastic, Sine and similar eases, motion guides, tweens inside tweening symbols: no Lottie ease draws them)";
+    "motion keyed frame by frame (Elastic eases, motion guides, tweens inside tweening symbols: no Lottie ease draws them)";
 
 /// Required canvas width and height for animated stickers (`.tgs`).
 pub const TGS_SIZE: u32 = 512;

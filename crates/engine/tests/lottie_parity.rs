@@ -175,10 +175,56 @@ fn every_tween_and_ease_plays_as_evaluated_with_few_keys() {
         assert_eq!(count(&tr(name)["p"]), keys, "{name}: {}", tr(name)["p"]);
         assert_eq!(count(&tr(name)["r"]), if name == "ease 1" { 2 } else { keys }, "{name} rotation");
     }
-    // Elastic and Sine: a key per frame while they move, and reported.
+    // Elastic: a key per frame while it moves, and reported; SineInOut fits as Bezier keys.
     assert!(count(&tr("ease 7")["p"]) >= 29);
+    assert!(count(&tr("ease 8")["p"]) < 20, "SineInOut: {}", tr("ease 8")["p"]);
     assert!(e.report.contains_key(STEPPED), "{:?}", e.report);
     assert!(eased * 2 < frames, "eased {eased} vs frame by frame {frames}");
+}
+
+#[test]
+fn motion_tween_eases_and_hold_stay_bezier_keys() {
+    let mut doc = Document::default();
+    doc.stage.width = 512;
+    doc.stage.height = 512;
+    doc.stage.fps = 60.0;
+    let key = |frame: u32, value: f32, ease: Easing| PropertyKey { frame, value, ease };
+    let cases = [
+        ("QuadOut", Easing::QuadOut, 6),
+        ("QuadIn", Easing::QuadIn, 6),
+        ("BackOut", Easing::BackOut, 6),
+        ("QuartIn", Easing::QuartIn, 34),
+        ("QuintOut", Easing::QuintOut, 34),
+        ("SineInOut", Easing::SineInOut, 20),
+        ("CircIn", Easing::CircIn, 20),
+    ];
+    let tl = doc.timeline_mut(0);
+    tl.layers.clear();
+    for (i, (name, ease, _)) in cases.iter().enumerate() {
+        let mut l = anicraft_engine::doc::Layer::new(LayerId(100 + i as u64), (*name).to_string());
+        let mut k0 = Keyframe::new(0, 61);
+        let id = ElementId(200 + i as u64);
+        let shape = Shape::filled(Path::rect(-10.0, -10.0, 20.0, 20.0), Paint::Solid(Rgba::hex(0x3366ff)));
+        k0.elements = vec![shape_el(id.0, Affine::translate(64.0 + i as f32 * 56.0, 40.0), shape)];
+        let mut m = MotionTween::new(id);
+        // Hold for 10 frames before easing into a 50-frame move (covers the slow-start-after-hold case from #757).
+        m.tracks = vec![Track { property: Property::Y, keys: vec![key(0, 40.0, Easing::Linear), key(10, 40.0, ease.clone()), key(60, 440.0, Easing::Linear)] }];
+        k0.motion = Some(m);
+        l.keyframes = vec![Arc::new(k0)];
+        tl.layers.push(Arc::new(l));
+    }
+    check("eases_757", &doc, 0.25);
+    let e = to_lottie_keyed(&doc, "eases_757", 0, 60, false, LottieKeys::Eased);
+    assert!(!e.report.contains_key(STEPPED), "unexpected stepped report: {:?}", e.report);
+    let v: Value = serde_json::from_str(&e.json).unwrap();
+    let count = |p: &Value| if p["a"] == 1 { p["k"].as_array().unwrap().len() } else { 1 };
+    for (name, _, max_keys) in cases {
+        let l = v["layers"].as_array().unwrap().iter().find(|l| l["nm"] == name).unwrap();
+        let tr = l["shapes"][0]["it"].as_array().unwrap().last().unwrap();
+        let p = &tr["p"];
+        let n = if p["s"] == true { count(&p["y"]) } else { count(p) };
+        assert!(n <= max_keys, "{name} used {n} keys (max {max_keys}): {p}");
+    }
 }
 
 fn corpus_doc(case: &str) -> Document {
