@@ -136,6 +136,17 @@ fn export_any_format_built_in_or_plugin() {
     let res: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(res["tgs"], true);
     assert_eq!(&std::fs::read(&sticker).unwrap()[..3], &[0x1f, 0x8b, 0x08]);
+    // Explicit null keeps the format default (gzipped TGS); explicit false still opts out to plain JSON.
+    let sticker_null = dir.join("sticker_null.out");
+    let out = ok(&["export", "--sample", "--format", "tgs", "--out", sticker_null.to_str().unwrap(), "--options", r#"{"tgs":null}"#]);
+    let res: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(res["tgs"], true);
+    assert_eq!(&std::fs::read(&sticker_null).unwrap()[..3], &[0x1f, 0x8b, 0x08]);
+    let sticker_json = dir.join("sticker_false.out");
+    let out = ok(&["export", "--sample", "--format", "tgs", "--out", sticker_json.to_str().unwrap(), "--options", r#"{"tgs":false}"#]);
+    let res: Value = serde_json::from_str(&out).unwrap();
+    assert!(res.get("tgs").is_none());
+    assert_eq!(std::fs::read(&sticker_json).unwrap()[0], b'{');
     let got = invoke(["export", "--sample", "--format", "svg", "--out", svg.to_str().unwrap(), "--options", "[1]"]);
     assert_eq!((got.code, got.err.as_str()), (2, "error: --options must be a JSON object\n"));
 }
