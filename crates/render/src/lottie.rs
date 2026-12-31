@@ -991,6 +991,13 @@ pub fn check_tgs_value(root: &Value, compressed_bytes: usize) -> Vec<TgsIssue> {
             push(&mut issues, rule, format!("{label} not allowed in .tgs stickers ({count} {label}{plural})"));
         }
     }
+    if counts.depth_exceeded {
+        push(
+            &mut issues,
+            "depth_limit",
+            format!("JSON nesting depth exceeded the validation limit ({TGS_MAX_DEPTH}); sticker could not be fully checked"),
+        );
+    }
     issues
 }
 
@@ -1008,10 +1015,14 @@ struct TgsFeatureCounts {
     layer_effects: usize,
     expressions: usize,
     unsupported_shapes: usize,
+    depth_exceeded: bool,
 }
 
 fn scan_tgs_layers(layers: &[Value], counts: &mut TgsFeatureCounts, depth: usize) {
     if depth > TGS_MAX_DEPTH {
+        if !layers.is_empty() {
+            counts.depth_exceeded = true;
+        }
         return;
     }
     for layer in layers {
@@ -1055,6 +1066,9 @@ fn scan_tgs_layers(layers: &[Value], counts: &mut TgsFeatureCounts, depth: usize
 
 fn scan_tgs_shapes(items: &[Value], counts: &mut TgsFeatureCounts, depth: usize) {
     if depth > TGS_MAX_DEPTH {
+        if !items.is_empty() {
+            counts.depth_exceeded = true;
+        }
         return;
     }
     for item in items {
@@ -1069,6 +1083,9 @@ fn scan_tgs_shapes(items: &[Value], counts: &mut TgsFeatureCounts, depth: usize)
 
 fn scan_tgs_expressions(value: &Value, counts: &mut TgsFeatureCounts, depth: usize) {
     if depth > TGS_MAX_DEPTH {
+        if matches!(value, Value::Object(m) if !m.is_empty()) || matches!(value, Value::Array(a) if !a.is_empty()) {
+            counts.depth_exceeded = true;
+        }
         return;
     }
     match value {
@@ -2419,5 +2436,34 @@ mod tests {
         let soft = to_tgs_json(&soft_mask_doc(anicraft_doc::MaskMode::Alpha), "soft", 0, 0, false);
         let soft_rules: Vec<&str> = check_tgs(&soft.json, 1024).into_iter().map(|i| i.rule).collect();
         assert!(soft_rules.contains(&"track_mattes"), "{soft_rules:?}");
+    }
+
+    #[test]
+    fn check_tgs_reports_depth_limit_when_scan_stops_early() {
+        let nested = |groups: usize, leaf: Value| {
+            let mut item = leaf;
+            for _ in 0..groups {
+                item = json!({"ty": "gr", "it": [item]});
+            }
+            json!({
+                "tgs": 1,
+                "v": "5.7.0",
+                "fr": 60,
+                "ip": 0,
+                "op": 60,
+                "w": 512,
+                "h": 512,
+                "assets": [],
+                "layers": [{"ty": 4, "shapes": [item]}],
+            })
+        };
+        let rules = |v: Value| -> Vec<&'static str> { check_tgs_value(&v, 1024).into_iter().map(|i| i.rule).collect() };
+
+        // 29 groups place the leaf's ks object at depth 63 (<= 64), so scanning finishes.
+        assert_eq!(rules(nested(29, json!({"ty": "rc", "ks": {"x": "100"}}))), vec!["expressions"]);
+        // Scalar leaves at depth 65 (past a depth-64 container) do not trigger a false positive.
+        assert!(rules(nested(29, json!({"ty": "rc", "ks": {"o": {"a": 0, "k": 100}}}))).is_empty());
+        // 30 groups push the non-empty ks object to depth 65 (> 64), so validation reports incomplete scanning.
+        assert_eq!(rules(nested(30, json!({"ty": "rc", "ks": {"x": "100"}}))), vec!["depth_limit"]);
     }
 }
