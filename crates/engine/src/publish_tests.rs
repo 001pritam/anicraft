@@ -322,5 +322,17 @@ fn publish_lottie_tgs_writes_gzipped_sticker_and_reports_rules() {
     run(&mut s, "publish.settings_set", json!({"format": "lottie", "strict": true}));
     let sv = run(&mut s, "file.publish", json!({"confirm": true}));
     assert_eq!(sv["failed"].as_u64(), Some(1), "{sv}");
+
+    // Strict mode also applies when the .tgs filename selects TGS even with tgs: false.
+    run(&mut s, "publish.settings_set", json!({"format": "lottie", "output": "{name}_ext.tgs", "tgs": false, "strict": true}));
+    let ev = run(&mut s, "file.publish", json!({}));
+    assert_eq!(ev["failed"].as_u64(), Some(1), "{ev}");
+    assert!(!dir.join("walk_ext.tgs").exists());
+
+    // Ordinary JSON profiles remain unaffected when tgs is false even if strict is set.
+    run(&mut s, "publish.settings_set", json!({"format": "lottie", "output": "{name}.json", "tgs": false, "strict": true}));
+    let jv = run(&mut s, "file.publish", json!({}));
+    assert_eq!(jv["published"].as_u64(), Some(1), "{jv}");
+    assert_eq!(std::fs::read(dir.join("walk.json")).unwrap()[0], b'{');
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -230,7 +230,8 @@ pub fn plan(doc: &Document, path: Option<&Path>, only: Option<&[PublishFormat]>)
                 let l = &prof.lottie;
                 range_params(&mut p, l.range, last);
                 p.insert("background".into(), json!(l.background));
-                if l.tgs {
+                let is_tgs_ext = out.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("tgs"));
+                if l.tgs || is_tgs_ext {
                     p.insert("tgs".into(), json!(true));
                     if l.strict {
                         p.insert("strict".into(), json!(true));
